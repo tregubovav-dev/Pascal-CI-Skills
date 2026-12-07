@@ -40,7 +40,11 @@ jobs:
           if platform.system() != "Darwin" or platform.machine() != "arm64":
               raise SystemExit("Expected a native macOS ARM64 runner.")
 
-          bundle = Path("ci/arm64-smoke")
+          bundle = Path("ci/macos-arm64-smoke")
+          compiler = os.environ["SMOKE_COMPILER"]
+          entry_point = {"fpc": "PascalSmoke", "delphi": "TestSkills"}[compiler]
+          if compiler == "delphi":
+              bundle = bundle / "delphi"
           manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
           if (manifest["schemaVersion"], manifest["target"], manifest["entryPoint"]) != (
               1, "macos-arm64", entry_point
