@@ -1,0 +1,82 @@
+name: Linux ARM64 smoke qualification
+
+on:
+  push:
+    branches:
+      - test/validation
+    paths:
+      - '.github/workflows/linux-arm64-smoke.yml'
+      - 'ci/arm64-smoke/**'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify and run the prebuilt FPC fixture
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import platform
+          import subprocess
+          from pathlib import Path
+
+          if platform.machine() != "aarch64":
+              raise SystemExit("Expected a native Linux ARM64 runner.")
+
+          bundle = Path("ci/arm64-smoke")
+          manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+          if (manifest["schemaVersion"], manifest["target"], manifest["entryPoint"]) != (
+              1, "linux-arm64", "PascalSmoke"
+          ):
+              raise SystemExit("Unexpected smoke artifact manifest.")
+          executable = (bundle / "PascalSmoke").resolve()
+          data = executable.read_bytes()
+          if hashlib.sha256(data).hexdigest() != manifest["sha256"]:
+              raise SystemExit("Smoke artifact SHA-256 mismatch.")
+          if data[:6] != b"\x7fELF\x02\x01" or int.from_bytes(data[18:20], "little") != 183:
+              raise SystemExit("Smoke artifact is not a little-endian ELF64 AArch64 executable.")
+          executable.chmod(0o700)
+
+          results = Path("smoke-results")
+          results.mkdir(exist_ok=True)
+          (results / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          for expected in (0, 23):
+              run = results / f"exit-{expected}"
+              run.mkdir()
+              with (run / "stdout.log").open("wb") as stdout, (run / "stderr.log").open("wb") as stderr:
+                  result = subprocess.run(
+                      [str(executable), "-echo:hello from Linux ARM64", "-artifacts:T", f"-exit-code:{expected}"],
+                      cwd=run, stdout=stdout, stderr=stderr, timeout=30, check=False,
+                  )
+              (run / "exit-code.txt").write_text(f"{result.returncode}\n", encoding="utf-8")
+              if result.returncode != expected:
+                  raise SystemExit(f"Expected exit {expected}, got {result.returncode}.")
+              expected_outputs = {
+                  "stdout.log": "hello from Linux ARM64",
+                  "report.txt": f"TestSkills exit code: {expected}",
+                  "diagnostics/run.log": "TestSkills diagnostic artifact",
+              }
+              for name, value in expected_outputs.items():
+                  if (run / name).read_text(encoding="utf-8").rstrip("\r\n") != value:
+                      raise SystemExit(f"Unexpected output at {run / name}.")
+              print(f"Verified exit {expected} and collected its report and diagnostic log.")
+          PY
+
+      - name: Retain smoke results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-smoke-results
+          path: smoke-results/
+          if-no-files-found: warn
+          retention-days: 7
