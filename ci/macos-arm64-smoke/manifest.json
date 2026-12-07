@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "target": "macos-arm64",
+  "compiler": "FPC",
+  "compilerVersion": "3.2.2",
+  "entryPoint": "PascalSmoke",
+  "sha256": "b95485a61ca44495240f9c0896120eedbd1faa1fe9e5755e5a66e1164f10b935"
+}

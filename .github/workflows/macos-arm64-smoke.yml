@@ -1,0 +1,108 @@
+name: macOS ARM64 smoke qualification
+
+on:
+  push:
+    branches:
+      - test/validation
+    paths:
+      - '.github/workflows/macos-arm64-smoke.yml'
+      - 'ci/macos-arm64-smoke/**'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: macos-15
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [fpc, delphi]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify and run the prebuilt fixture
+        shell: bash
+        env:
+          SMOKE_COMPILER: ${{ matrix.compiler }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import platform
+          import subprocess
+          from pathlib import Path
+
+          if platform.system() != "Darwin" or platform.machine() != "arm64":
+              raise SystemExit("Expected a native macOS ARM64 runner.")
+
+          bundle = Path("ci/arm64-smoke")
+          manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+          if (manifest["schemaVersion"], manifest["target"], manifest["entryPoint"]) != (
+              1, "macos-arm64", entry_point
+          ):
+              raise SystemExit("Unexpected smoke artifact manifest.")
+          executable = (bundle / entry_point).resolve()
+          data = executable.read_bytes()
+          if hashlib.sha256(data).hexdigest() != manifest["sha256"]:
+              raise SystemExit("Smoke artifact SHA-256 mismatch.")
+          if (
+              data[:4] != b"\xcf\xfa\xed\xfe"
+              or int.from_bytes(data[4:8], "little") != 0x0100000C
+              or int.from_bytes(data[12:16], "little") != 2
+          ):
+              raise SystemExit("Smoke artifact is not an ARM64 Mach-O executable.")
+
+          results = Path("smoke-results")
+          results.mkdir(exist_ok=True)
+          # Keep the checked-out binary intact after verifying its manifest digest.
+          runnable = (results / "PascalSmoke").resolve()
+          runnable.write_bytes(data)
+          runnable.chmod(0o700)
+          with (results / "codesign.log").open("wb") as log:
+              subprocess.run(
+                  ["/usr/bin/codesign", "--force", "--sign", "-", str(runnable)],
+                  stdout=log, stderr=subprocess.STDOUT, timeout=30, check=True,
+              )
+              subprocess.run(
+                  ["/usr/bin/codesign", "--verify", "--strict", str(runnable)],
+                  stdout=log, stderr=subprocess.STDOUT, timeout=30, check=True,
+              )
+
+          (results / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          for expected in (0, 23):
+              run = results / f"exit-{expected}"
+              run.mkdir()
+              with (run / "stdout.log").open("wb") as stdout, (run / "stderr.log").open("wb") as stderr:
+                  result = subprocess.run(
+                      [str(runnable), "-echo:hello from macOS ARM64", "-artifacts:T", f"-exit-code:{expected}"],
+                      cwd=run, stdout=stdout, stderr=stderr, timeout=30, check=False,
+                  )
+              (run / "exit-code.txt").write_text(f"{result.returncode}\n", encoding="utf-8")
+              if result.returncode != expected:
+                  raise SystemExit(f"Expected exit {expected}, got {result.returncode}.")
+              expected_outputs = {
+                  "stdout.log": "hello from macOS ARM64",
+                  "report.txt": f"TestSkills exit code: {expected}",
+                  "diagnostics/run.log": "TestSkills diagnostic artifact",
+              }
+              for name, value in expected_outputs.items():
+                  if (run / name).read_text(encoding="utf-8").rstrip("\r\n") != value:
+                      raise SystemExit(f"Unexpected output at {run / name}.")
+              print(f"Verified exit {expected} and collected its report and diagnostic log.")
+          PY
+
+      - name: Retain smoke results
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: macos-arm64-${{ matrix.compiler }}-smoke-results
+          path: |
+            smoke-results/
+            !smoke-results/PascalSmoke
+          if-no-files-found: warn
+          retention-days: 7
