@@ -1,0 +1,81 @@
+name: Windows Arm64EC smoke qualification
+
+on:
+  push:
+    branches:
+      - test/validation
+    paths:
+      - '.github/workflows/windows-arm64ec-smoke.yml'
+      - 'ci/windows-arm64ec-smoke/**'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-11-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify and run the prebuilt Delphi fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 'Arm64') {
+              throw 'Expected a Windows on Arm host.'
+          }
+          $bundle = Join-Path $PWD 'ci/windows-arm64ec-smoke'
+          $manifest = Get-Content (Join-Path $bundle 'manifest.json') -Raw | ConvertFrom-Json
+          if ($manifest.schemaVersion -ne 1 -or $manifest.target -cne 'winarm64ec' -or $manifest.entryPoint -cne 'TestSkills.exe') {
+              throw 'Unexpected smoke artifact manifest.'
+          }
+          $exe = Join-Path $bundle 'TestSkills.exe'
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $manifest.sha256) {
+              throw 'Smoke artifact SHA-256 mismatch.'
+          }
+          $root = (New-Item -ItemType Directory -Path 'smoke-results').FullName
+          Copy-Item -LiteralPath (Join-Path $bundle 'manifest.json') -Destination $root
+          foreach ($expected in 0, 23) {
+              $run = (New-Item -ItemType Directory -Path (Join-Path $root "exit-$expected")).FullName
+              $info = [Diagnostics.ProcessStartInfo]::new($exe)
+              $info.WorkingDirectory = $run
+              $info.UseShellExecute = $false
+              $info.RedirectStandardOutput = $true
+              $info.RedirectStandardError = $true
+              foreach ($arg in @('-echo:hello from Windows Arm64EC', '-artifacts:T', "-exit-code:$expected")) {
+                  $info.ArgumentList.Add($arg)
+              }
+              $process = [Diagnostics.Process]::Start($info)
+              try {
+                  $stdout = $process.StandardOutput.ReadToEndAsync()
+                  $stderr = $process.StandardError.ReadToEndAsync()
+                  if (-not $process.WaitForExit(30000)) {
+                      $process.Kill($true)
+                      throw 'Smoke fixture timed out.'
+                  }
+                  $stdout.GetAwaiter().GetResult() | Set-Content -LiteralPath (Join-Path $run 'stdout.log') -NoNewline
+                  $stderr.GetAwaiter().GetResult() | Set-Content -LiteralPath (Join-Path $run 'stderr.log') -NoNewline
+                  $process.ExitCode | Set-Content -LiteralPath (Join-Path $run 'exit-code.txt')
+                  if ($process.ExitCode -ne $expected -or
+                      (Get-Content (Join-Path $run 'stdout.log')) -cne 'hello from Windows Arm64EC' -or
+                      (Get-Content (Join-Path $run 'report.txt')) -cne "TestSkills exit code: $expected" -or
+                      (Get-Content (Join-Path $run 'diagnostics/run.log')) -cne 'TestSkills diagnostic artifact') {
+                      throw "Unexpected smoke outcome for expected exit $expected."
+                  }
+                  Write-Host "Verified exit $expected, report, and diagnostic log."
+              } finally {
+                  $process.Dispose()
+              }
+          }
+
+      - name: Retain smoke results
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-arm64ec-smoke-results
+          path: smoke-results/
+          if-no-files-found: warn
+          retention-days: 7
