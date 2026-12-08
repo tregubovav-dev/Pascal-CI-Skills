@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "target": "iossim-arm64",
+  "backend": "delphi",
+  "entryPoint": "TestSkills.app",
+  "bundleId": "TestSkills",
+  "archive": "TestSkills.app.tar.gz",
+  "sha256": "bcd1a0d3c5d551cd55df2539398425883031c985c585423e7fa3d19cf23c558a"
+}
