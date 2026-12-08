@@ -6,13 +6,20 @@ on:
       - test/validation
     paths:
       - '.github/workflows/macos-arm64-smoke.yml'
-      - 'ci/macos-arm64-smoke/**'
+      - 'ci/macos-arm64-smoke/request.json'
 
 permissions:
   contents: read
 
 jobs:
+  fetch:
+    uses: ./.github/workflows/fetch-validation-package.yml
+    permissions:
+      contents: write
+    with:
+      request: ci/macos-arm64-smoke/request.json
   smoke:
+    needs: fetch
     runs-on: macos-latest
     timeout-minutes: 5
     strategy:
@@ -20,9 +27,10 @@ jobs:
       matrix:
         compiler: [fpc, delphi]
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
-          persist-credentials: false
+          name: validation-input
+          path: smoke-input
 
       - name: Verify and run the prebuilt fixture
         shell: bash
@@ -40,7 +48,17 @@ jobs:
           if platform.system() != "Darwin" or platform.machine() != "arm64":
               raise SystemExit("Expected a native macOS ARM64 runner.")
 
-          bundle = Path("ci/macos-arm64-smoke")
+          from zipfile import ZipFile
+
+          bundle = Path("smoke-input")
+          expected_paths = ["PascalSmoke", "delphi/TestSkills", "delphi/manifest.json", "manifest.json"]
+          with ZipFile(bundle / "validation-input.zip") as archive:
+              if sorted(archive.namelist()) != expected_paths:
+                  raise SystemExit("Unexpected files in the smoke package.")
+              for name in expected_paths:
+                  dest = bundle / name
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  dest.write_bytes(archive.read(name))
           compiler = os.environ["SMOKE_COMPILER"]
           entry_point = {"fpc": "PascalSmoke", "delphi": "TestSkills"}[compiler]
           if compiler == "delphi":

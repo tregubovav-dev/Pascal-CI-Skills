@@ -1,8 +1,0 @@
-{
-  "schemaVersion": 1,
-  "target": "macos-arm64",
-  "compiler": "Delphi",
-  "compilerVersion": "37.0",
-  "entryPoint": "TestSkills",
-  "sha256": "dd92164c5c0a6d05f70abdb6f80a5529ed70489f19a891aa178ce766ea072cd7"
-}
