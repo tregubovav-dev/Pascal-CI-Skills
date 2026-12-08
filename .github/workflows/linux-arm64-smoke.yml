@@ -6,19 +6,55 @@ on:
       - test/validation
     paths:
       - '.github/workflows/linux-arm64-smoke.yml'
-      - 'ci/arm64-smoke/**'
+      - 'ci/arm64-smoke/request.json'
 
 permissions:
   contents: read
 
 jobs:
-  smoke:
-    runs-on: ubuntu-24.04-arm
+  fetch:
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+
+      - name: Download and verify the draft asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          request=ci/arm64-smoke/request.json
+          asset_id="$(jq -er '.assetId' "$request")"
+          expected_sha="$(jq -er '.sha256' "$request")"
+          [[ "$asset_id" =~ ^[1-9][0-9]*$ && "$expected_sha" =~ ^[a-f0-9]{64}$ ]]
+          gh api --header 'Accept: application/octet-stream' \
+            "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" > "$RUNNER_TEMP/linux-arm64-smoke.zip"
+          printf '%s  %s\n' "$expected_sha" "$RUNNER_TEMP/linux-arm64-smoke.zip" | sha256sum -c -
+
+      - name: Hand off the verified package
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: linux-arm64-smoke-input
+          path: ${{ runner.temp }}/linux-arm64-smoke.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  smoke:
+    needs: fetch
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: linux-arm64-smoke-input
+          path: smoke-input
 
       - name: Verify and run the prebuilt FPC fixture
         shell: bash
@@ -33,7 +69,14 @@ jobs:
           if platform.machine() != "aarch64":
               raise SystemExit("Expected a native Linux ARM64 runner.")
 
-          bundle = Path("ci/arm64-smoke")
+          from zipfile import ZipFile
+
+          bundle = Path("smoke-input")
+          with ZipFile(bundle / "linux-arm64-smoke.zip") as archive:
+              if sorted(archive.namelist()) != ["PascalSmoke", "manifest.json"]:
+                  raise SystemExit("Unexpected files in the smoke package.")
+              for name in ("PascalSmoke", "manifest.json"):
+                  (bundle / name).write_bytes(archive.read(name))
           manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
           if (manifest["schemaVersion"], manifest["target"], manifest["entryPoint"]) != (
               1, "linux-arm64", "PascalSmoke"

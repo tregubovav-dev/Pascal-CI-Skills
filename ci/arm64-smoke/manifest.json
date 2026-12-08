@@ -1,8 +1,0 @@
-{
-  "schemaVersion": 1,
-  "target": "linux-arm64",
-  "compiler": "FPC",
-  "compilerVersion": "3.2.2",
-  "entryPoint": "PascalSmoke",
-  "sha256": "3b3b00159b644b3b2222a3109010060ca80ac87f1f78f88734d1c43a50000557"
-}
