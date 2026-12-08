@@ -6,19 +6,27 @@ on:
       - test/validation
     paths:
       - '.github/workflows/ios-simulator-smoke.yml'
-      - 'ci/ios-simulator-smoke/**'
+      - 'ci/ios-simulator-smoke/request.json'
 
 permissions:
   contents: read
 
 jobs:
+  fetch:
+    uses: ./.github/workflows/fetch-validation-package.yml
+    permissions:
+      contents: write
+    with:
+      request: ci/ios-simulator-smoke/request.json
   smoke:
+    needs: fetch
     runs-on: macos-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
-          persist-credentials: false
+          name: validation-input
+          path: smoke-input
 
       - name: Verify bundle and select an iPhone simulator
         shell: bash
@@ -36,7 +44,16 @@ jobs:
           import re
           from pathlib import Path
 
-          bundle = Path("ci/ios-simulator-smoke")
+          from zipfile import ZipFile
+
+          bundle = Path("fixture")
+          bundle.mkdir()
+          names = ["TestSkills.app.tar.gz", "manifest.json"]
+          with ZipFile("smoke-input/validation-input.zip") as archive:
+              if sorted(archive.namelist()) != names:
+                  raise SystemExit("Unexpected files in the smoke package.")
+              for name in names:
+                  (bundle / name).write_bytes(archive.read(name))
           manifest = json.loads((bundle / "manifest.json").read_text())
           if (
               manifest["schemaVersion"], manifest["target"], manifest["entryPoint"],
@@ -66,7 +83,7 @@ jobs:
           raise SystemExit("No available iPhone simulator with an installed iOS runtime.")
           PY
 
-          tar -xzf ci/ios-simulator-smoke/TestSkills.app.tar.gz -C stage
+          tar -xzf fixture/TestSkills.app.tar.gz -C stage
           app=stage/TestSkills.app
           chmod u+x "$app/TestSkills"
           file "$app/TestSkills" | tee smoke-results/file.txt
