@@ -6,19 +6,27 @@ on:
       - test/validation
     paths:
       - '.github/workflows/windows-arm64ec-smoke.yml'
-      - 'ci/windows-arm64ec-smoke/**'
+      - 'ci/windows-arm64ec-smoke/request.json'
 
 permissions:
   contents: read
 
 jobs:
+  fetch:
+    uses: ./.github/workflows/fetch-validation-package.yml
+    permissions:
+      contents: write
+    with:
+      request: ci/windows-arm64ec-smoke/request.json
   smoke:
+    needs: fetch
     runs-on: windows-11-arm
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
-          persist-credentials: false
+          name: validation-input
+          path: smoke-input
 
       - name: Verify and run the prebuilt Delphi fixture
         shell: pwsh
@@ -27,7 +35,8 @@ jobs:
           if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 'Arm64') {
               throw 'Expected a Windows on Arm host.'
           }
-          $bundle = Join-Path $PWD 'ci/windows-arm64ec-smoke'
+          $bundle = Join-Path $PWD 'fixture'
+          Expand-Archive -LiteralPath 'smoke-input/validation-input.zip' -DestinationPath $bundle
           $manifest = Get-Content (Join-Path $bundle 'manifest.json') -Raw | ConvertFrom-Json
           if ($manifest.schemaVersion -ne 1 -or $manifest.target -cne 'winarm64ec' -or $manifest.entryPoint -cne 'TestSkills.exe') {
               throw 'Unexpected smoke artifact manifest.'

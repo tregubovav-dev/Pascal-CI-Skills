@@ -1,8 +1,0 @@
-{
-  "schemaVersion": 1,
-  "target": "winarm64ec",
-  "compiler": "Delphi",
-  "compilerVersion": "37.0",
-  "entryPoint": "TestSkills.exe",
-  "sha256": "701f312098f95f212e1a7a8cf403310a418bbb8363db757e9c56a43acd58cd1e"
-}
